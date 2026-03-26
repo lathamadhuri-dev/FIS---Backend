@@ -1,0 +1,70 @@
+name: FIS Backend CI/CD
+
+trigger:
+  branches:
+    include: [main, develop]
+  paths:
+    include: ['src/**', 'package.json']
+
+variables:
+  - group: fis-backend-secrets
+  - name: NODE_VERSION
+    value: '18.x'
+
+stages:
+  - stage: CI
+    displayName: 'Build & Test'
+    jobs:
+      - job: BuildTest
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+
+          - script: npm ci
+            displayName: 'Install dependencies'
+
+          - script: npm run lint
+            displayName: 'Run ESLint'
+
+          - script: npm test -- --ci --reporters=junit --outputFile=test-results.xml
+            displayName: 'Run tests'
+
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: 'test-results.xml'
+
+          - task: ArchiveFiles@2
+            inputs:
+              rootFolderOrFile: '$(System.DefaultWorkingDirectory)'
+              includeRootFolder: false
+              archiveFile: '$(Build.ArtifactStagingDirectory)/app.zip'
+
+          - task: PublishBuildArtifacts@1
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'fis-backend'
+
+  - stage: Deploy
+    displayName: 'Deploy to Azure App Service'
+    dependsOn: CI
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployBackend
+        environment: 'production'
+        pool:
+          vmImage: 'ubuntu-latest'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureWebApp@1
+                  inputs:
+                    azureSubscription: 'fis-azure-connection'
+                    appType: 'webAppLinux'
+                    appName: 'MobileAppAPI'
+                    package: '$(Pipeline.Workspace)/fis-backend/app.zip'
+                    runtimeStack: 'NODE|18-lts'
